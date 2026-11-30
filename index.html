@@ -438,6 +438,10 @@ td { padding: 10px 8px; }
           <label>Ημερομηνία λήξης (προαιρετικό)</label>
           <input type="date" id="gasDueDate" onchange="updateGasDueDate(this.value)">
         </div>
+        <div>
+          <label for="nextReadingDate">Επόμενη καταμέτρηση</label>
+          <input type="date" id="nextReadingDate" onchange="ensureMonth(monthKey(currentMonth)).gas.nextReadingDate = this.value">
+        </div>
       </div>
       <button class="action" onclick="saveGas()">Αποθήκευση</button>
       <button class="action secondary" onclick="zeroGasReadings()">Μηδενική κατανάλωση (πάγιο μόνο)</button>
@@ -989,6 +993,24 @@ function applyFixedExpenses() {
   saveData();
 }
 
+function previousGasReading(gas, prevMonth, id) {
+  if (id === 'general') return gas.previousGeneralReading ?? prevMonth?.gas?.generalReading ?? 0;
+  return gas.previousReadings?.[id] ?? prevMonth?.gas?.readings?.[id] ?? 0;
+}
+
+function updatePreviousGasReading(id, input) {
+  if (input.validity.valid) {
+    const gas = ensureMonth(monthKey(currentMonth)).gas;
+    const value = input.value === '' ? undefined : input.valueAsNumber;
+    if (id === 'general') gas.previousGeneralReading = value;
+    else {
+      gas.previousReadings ??= {};
+      gas.previousReadings[id] = value;
+    }
+  }
+  renderGas();
+}
+
 function computeGasBreakdown(key) {
   const month = ensureMonth(key);
   const prevKey = previousMonthKey(new Date(key + '-01'));
@@ -999,11 +1021,11 @@ function computeGasBreakdown(key) {
   let totalHours = 0;
   state.apartments.forEach(apt => {
     const current = Number(month.gas.readings[apt.id]) || 0;
-    if (!prevMonth) {
+    if (!prevMonth && month.gas.previousReadings?.[apt.id] == null) {
       diffs[apt.id] = 0;
       return;
     }
-    const previous = prevMonth.gas ? (Number(prevMonth.gas.readings[apt.id]) || 0) : 0;
+    const previous = previousGasReading(month.gas, prevMonth, apt.id);
     const diff = Math.max(0, current - previous);
     diffs[apt.id] = diff;
     totalHours += diff;
@@ -1035,12 +1057,13 @@ function renderGas() {
   const key = monthKey(currentMonth);
   const month = ensureMonth(key);
   document.getElementById('gasTotalBill').value = month.gas.totalBill || '';
+  document.getElementById('nextReadingDate').value = month.gas.nextReadingDate || '';
   document.getElementById('gasDueDate').value = month.gas.dueDate || '';
 
   const { diffs, allZero, paγioShare, variableShare, gasDues, prevMonth } = computeGasBreakdown(key);
 
   document.getElementById('gasReadingsList').innerHTML = state.apartments.map(apt => {
-    const prevReading = prevMonth && prevMonth.gas ? (prevMonth.gas.readings[apt.id] || 0) : 0;
+    const prevReading = previousGasReading(month.gas, prevMonth, apt.id);
     const currentReading = month.gas.readings[apt.id] || '';
     return `<div class="reading-row">
       <div class="reading-meter">Μετρητής ${apt.meterNumber || '—'}</div>
@@ -1050,7 +1073,7 @@ function renderGas() {
       <div class="reading-values">
         <div class="reading-field">
           <label>Προηγούμενη</label>
-          <div class="static-value">${prevReading}</div>
+          <input aria-label="Προηγούμενη μέτρηση" type="number" min="0" step="any" value="${prevReading}" onchange="updatePreviousGasReading(${apt.id}, this)">
         </div>
         <div class="reading-field">
           <label>Τρέχουσα</label>
@@ -1060,7 +1083,7 @@ function renderGas() {
       </div>
     </div>`;
   }).join('') + (() => {
-    const prevGeneral = prevMonth && prevMonth.gas ? (Number(prevMonth.gas.generalReading) || 0) : 0;
+    const prevGeneral = previousGasReading(month.gas, prevMonth, 'general');
     const currentGeneral = Number(month.gas.generalReading) || 0;
     const diffGeneral = Math.max(0, currentGeneral - prevGeneral);
     return `<div class="reading-row" style="font-weight:600">
@@ -1068,7 +1091,7 @@ function renderGas() {
       <div class="reading-values">
         <div class="reading-field">
           <label>Προηγούμενη</label>
-          <div class="static-value">${prevGeneral}</div>
+          <input aria-label="Προηγούμενη μέτρηση" type="number" min="0" step="any" value="${prevGeneral}" onchange="updatePreviousGasReading('general', this)">
         </div>
         <div class="reading-field">
           <label>Τρέχουσα</label>
@@ -1129,10 +1152,10 @@ function zeroGasReadings() {
   const prevKey = previousMonthKey(new Date(key + '-01'));
   const prevMonth = state.months[prevKey];
   state.apartments.forEach(apt => {
-    const prevReading = prevMonth && prevMonth.gas ? (Number(prevMonth.gas.readings[apt.id]) || 0) : 0;
+    const prevReading = previousGasReading(month.gas, prevMonth, apt.id);
     month.gas.readings[apt.id] = prevReading;
   });
-  month.gas.generalReading = prevMonth && prevMonth.gas ? (Number(prevMonth.gas.generalReading) || 0) : 0;
+  month.gas.generalReading = previousGasReading(month.gas, prevMonth, 'general');
   renderGas();
   renderDashboard();
   saveData('gasSaveStatus');
